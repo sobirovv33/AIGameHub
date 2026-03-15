@@ -1,0 +1,198 @@
+﻿@page
+@model IndexModel
+@{
+    ViewData["Title"] = "AI Aura Scanner";
+}
+
+<div class="container py-5 px-4 min-vh-100 d-flex flex-column justify-content-center">
+    <div id="setupStep" class="glass-panel text-center animate__animated animate__fadeIn">
+        <div class="mb-4">
+            <i class="fas fa-brain fa-3x neon-text pulse"></i>
+        </div>
+        <h1 class="h2 mb-4 fw-bold neon-text">AI AURA SCANNER</h1>
+        <p class="text-muted mb-4">Добро пожаловать в глобальную нейросеть. Представься, чтобы мы могли начать сканирование.</p>
+        
+        <div class="mb-4 text-start">
+            <label class="small text-muted mb-2">ВАШЕ ИМЯ (ПОЗЫВНОЙ):</label>
+            <input type="text" id="userName" class="form-control bg-transparent border-primary neon-text p-3" placeholder="Введите имя..." />
+        </div>
+
+        <button onclick="startApp()" class="w-100 btn-neon">ВОЙТИ В СИСТЕМУ</button>
+    </div>
+
+    <div id="scannerStep" class="glass-panel text-center d-none animate__animated animate__fadeIn">
+        <h2 class="h4 mb-4 neon-text">ИДЕТ СКАНИРОВАНИЕ...</h2>
+        
+        <div class="position-relative mb-4 mx-auto" style="width: 200px; height: 200px;">
+            <div class="scanner-line"></div>
+            <div class="rounded-circle border border-primary w-100 h-100 d-flex align-items-center justify-content-center overflow-hidden">
+                <i class="fas fa-user fa-5x text-muted opacity-50"></i>
+                <video id="video" class="position-absolute w-100 h-100" style="object-fit: cover; opacity: 0.8;" autoplay playsinline muted></video>
+            </div>
+        </div>
+
+        <div id="scanningStatus" class="small text-muted mb-4">
+            Анализ биометрии...
+        </div>
+
+        <div id="results" class="d-none">
+            <div class="h5 text-primary-neon mb-2">ВАШ ТИТУЛ:</div>
+            <div id="auraRole" class="h3 fw-bold neon-text mb-3">...</div>
+            <p id="auraDesc" class="small text-muted mb-4">Система определила ваши уникальные характеристики.</p>
+            <button onclick="location.reload()" class="btn btn-outline-secondary btn-sm">СБРОСИТЬ</button>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/6.0.1/signalr.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+    <script>
+        let userName = "";
+        let connection = null;
+        let isScannerRunning = false;
+
+        async function startApp() {
+            userName = document.getElementById('userName').value;
+            if (!userName) return alert("Введите имя!");
+
+            document.getElementById('setupStep').classList.add('d-none');
+            document.getElementById('scannerStep').classList.remove('d-none');
+
+            connection = new signalR.HubConnectionBuilder()
+                .withUrl("/auraHub")
+                .build();
+
+            try {
+                await connection.start();
+                await connection.invoke("JoinSession", userName);
+                initAI();
+            } catch (err) {
+                console.error(err);
+                initAI();
+            }
+        }
+
+        async function initAI() {
+            const status = document.getElementById('scanningStatus');
+            status.innerText = "Загрузка ИИ-моделей...";
+            
+            try {
+                const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
+                await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+                await faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL);
+                status.innerText = "ИИ готов. Поиск лица...";
+                startScanning();
+            } catch (e) {
+                console.error("AI Models load failed", e);
+                status.innerText = "Ошибка ИИ. Переход в режим симуляции...";
+                setTimeout(startSimulation, 2000);
+            }
+        }
+
+        function startScanning() {
+            const video = document.getElementById('video');
+            
+            navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } })
+                .then(stream => {
+                    video.srcObject = stream;
+                    video.onloadedmetadata = () => {
+                        isScannerRunning = true;
+                        detectFace();
+                    };
+                })
+                .catch(err => {
+                    console.warn("Camera access denied", err);
+                    startSimulation();
+                });
+        }
+
+        async function detectFace() {
+            const video = document.getElementById('video');
+            const status = document.getElementById('scanningStatus');
+            let detectCount = 0;
+
+            const timer = setInterval(async () => {
+                if (!isScannerRunning) {
+                    clearInterval(timer);
+                    return;
+                }
+
+                const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions()).withFaceExpressions();
+                
+                if (detections.length > 0) {
+                    detectCount++;
+                    status.innerText = `Анализ биометрии: ${Math.min(detectCount * 10, 100)}%`;
+                    
+                    if (detectCount >= 10) {
+                        isScannerRunning = false;
+                        clearInterval(timer);
+                        
+                        const expressions = detections[0].expressions;
+                        const mainExpression = Object.keys(expressions).reduce((a, b) => expressions[a] > expressions[b] ? a : b);
+                        showResults(mainExpression);
+                    }
+                } else {
+                    status.innerText = "Лицо не обнаружено. Смотрите в камеру...";
+                }
+            }, 500);
+        }
+
+        function startSimulation() {
+            let progress = 0;
+            const status = document.getElementById('scanningStatus');
+            const interval = setInterval(() => {
+                progress += 5;
+                status.innerText = `Цифровой анализ (Safe Mode): ${progress}%`;
+                
+                if (progress >= 100) {
+                    clearInterval(interval);
+                    showResults("neutral");
+                }
+            }, 100);
+        }
+
+        function showResults(expression) {
+            const rolesMap = {
+                "happy": { role: "NEURAL ARCHMAGE", color: "#ffee00", desc: "Ваша позитивная энергия усиливает нейросеть!" },
+                "surprised": { role: "QUANTUM PIONEER", color: "#ff00ff", desc: "Ваш нестандартный взгляд открывает новые горизонты." },
+                "neutral": { role: "LOGIC GHOST", color: "#00f2ff", desc: "Хладнокровие и чистая логика — ваш главный козырь." },
+                "angry": { role: "CYBER SENTINEL", color: "#ff0055", desc: "Ваша решительность защищает систему от угроз." },
+                "sad": { role: "DATA WEAVER", color: "#7000ff", desc: "Глубокая аналитика и внимание к деталям." },
+                "disgusted": { role: "BIT REBEL", color: "#00ff88", desc: "Вы видите несовершенства и стремитесь их исправить." },
+                "fearful": { role: "SECRET ENCRYPTOR", color: "#ffffff", desc: "Вы мастер скрытых протоколов и безопасности." }
+            };
+
+            const result = rolesMap[expression] || rolesMap["neutral"];
+            
+            document.getElementById('scanningStatus').classList.add('d-none');
+            document.getElementById('results').classList.remove('d-none');
+            document.getElementById('auraRole').innerText = result.role;
+            document.getElementById('auraRole').style.color = result.color;
+            document.getElementById('auraDesc').innerText = result.desc;
+
+            if (connection && connection.state === "Connected") {
+                connection.invoke("SendAuraUpdate", userName, result.role, result.color, expression);
+            }
+        }
+    </script>
+}
+
+<style>
+    .scanner-line {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 2px;
+        background: var(--primary-neon);
+        box-shadow: 0 0 15px var(--primary-neon);
+        z-index: 10;
+        animation: scan-move 2s ease-in-out infinite;
+    }
+
+    @@keyframes scan-move {
+        0%, 100% { top: 0; }
+        50% { top: 200px; }
+    }
+</style>

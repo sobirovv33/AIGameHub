@@ -1,0 +1,178 @@
+﻿@page
+@model AIGameHubApp.Pages.DisplayModel
+@{
+    ViewData["Title"] = "Центр управления ИИ";
+}
+
+<div class="container-fluid vh-100 d-flex flex-column p-4 overflow-hidden">
+    <!-- Header -->
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div class="glass-panel py-2 px-4 d-flex align-items-center">
+            <div class="pulse bg-primary-neon rounded-circle me-3" style="width: 12px; height: 12px;"></div>
+            <h1 class="h4 mb-0 fw-bold neon-text" style="font-family: 'Orbitron', sans-serif;">AI CORE: ACTIVE</h1>
+        </div>
+        
+        <div class="glass-panel py-2 px-4">
+            <span class="text-muted me-2">УЗЛОВ В СЕТИ:</span>
+            <span id="nodeCount" class="fw-bold neon-text">0</span>
+        </div>
+    </div>
+
+    <!-- Main Content -->
+    <div class="row flex-grow-1">
+        <!-- Visualizer Area -->
+        <div class="col-md-9 position-relative">
+            <canvas id="networkCanvas" class="w-100 h-100"></canvas>
+            
+            <!-- Connection Feed Overlay -->
+            <div id="connectionFeed" class="position-absolute bottom-0 start-0 p-3 w-100 d-flex flex-column-reverse" style="max-height: 200px; overflow: hidden; pointer-events: none;">
+                <!-- New connections will pop up here -->
+            </div>
+        </div>
+
+        <!-- QR Code and Info -->
+        <div class="col-md-3">
+            <div class="glass-panel h-100 d-flex flex-column align-items-center justify-content-center text-center">
+                <h2 class="h5 mb-4 neon-text">ПРИСОЕДИНЯЙСЯ К СЕТИ</h2>
+                <div class="qr-container p-3 bg-white rounded-3 mb-4">
+                   <img id="qrCode" src="" alt="QR Code" class="img-fluid" style="width: 200px;"/>
+                </div>
+                <p class="text-muted small">Сканируй код, чтобы <br/> активировать свою ауру</p>
+                <script>
+                    document.getElementById('qrCode').src = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(window.location.origin)}`;
+                </script>
+                <div class="mt-auto w-100">
+                    <div class="border-top border-secondary pt-3 mt-3">
+                        <div class="small text-muted mb-2">ПОСЛЕДНИЕ СОБЫТИЯ:</div>
+                        <div id="logArea" class="text-start small" style="font-family: 'Courier New', Courier, monospace; height: 100px; overflow: hidden; opacity: 0.6;">
+                            > Инициализация системы...<br/>
+                            > Ядро запущено успешно...<br/>
+                            > Ожидание входящих запросов...<br/>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/6.0.1/signalr.min.js"></script>
+    <script>
+        const canvas = document.getElementById('networkCanvas');
+        const ctx = canvas.getContext('2d');
+        let nodes = [];
+        let nodeCount = 0;
+
+        // Resize canvas
+        function resize() {
+            canvas.width = canvas.parentElement.clientWidth;
+            canvas.height = canvas.parentElement.clientHeight;
+        }
+        window.onresize = resize;
+        resize();
+
+        class Node {
+            constructor(name, color) {
+                this.name = name;
+                this.color = color || '#00f2ff';
+                this.x = Math.random() * canvas.width;
+                this.y = Math.random() * canvas.height;
+                this.vx = (Math.random() - 0.5) * 2;
+                this.vy = (Math.random() - 0.5) * 2;
+                this.radius = 5;
+                this.life = 1;
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = this.color;
+                ctx.fill();
+                
+                ctx.font = '12px Inter';
+                ctx.fillStyle = '#fff';
+                ctx.fillText(this.name, this.x + 10, this.y + 5);
+                ctx.shadowBlur = 0;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+
+                if (this.x < 0 || this.x > canvas.width) this.vx *= -1;
+                if (this.y < 0 || this.y > canvas.height) this.vy *= -1;
+            }
+        }
+
+        function animate() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw connections
+            ctx.strokeStyle = 'rgba(0, 242, 255, 0.1)';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < nodes.length; i++) {
+                for (let j = i + 1; j < nodes.length; j++) {
+                    const dist = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
+                    if (dist < 150) {
+                        ctx.beginPath();
+                        ctx.moveTo(nodes[i].x, nodes[i].y);
+                        ctx.lineTo(nodes[j].x, nodes[j].y);
+                        ctx.stroke();
+                    }
+                }
+                nodes[i].update();
+                nodes[i].draw();
+            }
+            requestAnimationFrame(animate);
+        }
+        animate();
+
+        // SignalR Connection
+        const connection = new signalR.HubConnectionBuilder()
+            .withUrl("/auraHub")
+            .build();
+
+        connection.on("UserJoined", (userName) => {
+            nodeCount++;
+            document.getElementById('nodeCount').innerText = nodeCount;
+            nodes.push(new Node(userName));
+            addLog(`> Node connected: ${userName}`);
+        });
+
+        connection.on("ReceiveAura", (userName, role, color, emotion) => {
+            addFeedItem(userName, role, color);
+            // Change node color on aura update
+            const node = nodes.find(n => n.name === userName);
+            if (node) node.color = color;
+            addLog(`> Aura updated: ${userName} [${role}]`);
+        });
+
+        function addLog(msg) {
+            const log = document.getElementById('logArea');
+            log.innerHTML += msg + '<br/>';
+            log.scrollTop = log.scrollHeight;
+        }
+
+        function addFeedItem(name, role, color) {
+            const feed = document.getElementById('connectionFeed');
+            const div = document.createElement('div');
+            div.className = 'glass-panel p-2 mb-2 neon-border animate__animated animate__fadeInUp';
+            div.style.borderLeft = `4px solid ${color}`;
+            div.innerHTML = `<strong>${name}</strong>: <span style="color:${color}">${role}</span> активирован!`;
+            feed.prepend(div);
+            
+            setTimeout(() => div.remove(), 5000);
+        }
+
+        connection.start().catch(err => console.error(err.toString()));
+    </script>
+}
+
+<style>
+    #qrCode {
+        image-rendering: pixelated;
+    }
+</style>

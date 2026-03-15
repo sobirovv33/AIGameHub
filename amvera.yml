@@ -1,0 +1,9 @@
+version: "1"
+build:
+  toolchain:
+    name: dotnet
+    version: 9.0
+run:
+  command: dotnet AIGameHubApp.dll
+  environment:
+    ASPNETCORE_URLS: http://*:80
